@@ -6,6 +6,7 @@ import streamlit as st
 from io import BytesIO
 from functools import wraps
 import re
+import hashlib
 
 
 class KeyPrefixManager:
@@ -17,10 +18,13 @@ class KeyPrefixManager:
             cls._instance = super().__new__(cls)
             cls._instance._prefix_stack = []
             cls._instance._original_functions = {}
+            cls._instance._call_counters = {}
         return cls._instance
     
     def push_prefix(self, prefix):
         self._prefix_stack.append(prefix)
+        if prefix not in self._call_counters:
+            self._call_counters[prefix] = 0
     
     def pop_prefix(self):
         if self._prefix_stack:
@@ -32,19 +36,40 @@ class KeyPrefixManager:
             return self._prefix_stack[-1]
         return None
     
-    def apply_prefix_to_key(self, key):
-        prefix = self.get_current_prefix()
-        if prefix and key:
-            return f"{prefix}_{key}"
-        return key
+    def _get_and_increment_counter(self, prefix):
+        if prefix in self._call_counters:
+            count = self._call_counters[prefix]
+            self._call_counters[prefix] += 1
+            return count
+        return 0
+    
+    def _reset_counter(self, prefix):
+        if prefix in self._call_counters:
+            self._call_counters[prefix] = 0
+    
+    def _generate_unique_key(self, func_name, args, kwargs, prefix, counter):
+        if 'key' in kwargs and kwargs['key'] is not None:
+            return f"{prefix}_{kwargs['key']}"
+        
+        args_str = str(args)[:100]
+        hash_input = f"{func_name}_{args_str}_{counter}"
+        short_hash = hashlib.md5(hash_input.encode()).hexdigest()[:8]
+        
+        return f"{prefix}_{func_name}_{counter}_{short_hash}"
     
     def _create_wrapped_function(self, original_func, func_name):
         @wraps(original_func)
         def wrapper(*args, **kwargs):
             prefix = self.get_current_prefix()
             if prefix:
+                counter = self._get_and_increment_counter(prefix)
+                
                 if 'key' in kwargs and kwargs['key'] is not None:
-                    kwargs['key'] = self.apply_prefix_to_key(kwargs['key'])
+                    kwargs['key'] = self._generate_unique_key(func_name, args, kwargs, prefix, counter)
+                else:
+                    generated_key = self._generate_unique_key(func_name, args, kwargs, prefix, counter)
+                    kwargs['key'] = generated_key
+            
             return original_func(*args, **kwargs)
         return wrapper
     
@@ -92,6 +117,7 @@ class KeyPrefixContext:
     
     def __enter__(self):
         self.manager.patch_streamlit()
+        self.manager._reset_counter(self.prefix)
         self.manager.push_prefix(self.prefix)
         return self
     
