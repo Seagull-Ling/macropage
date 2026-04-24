@@ -11,7 +11,8 @@ from enhanced_tool import (
     get_favorites_manager, 
     get_export_manager, 
     reset_export_manager,
-    render_export_buttons
+    render_export_buttons,
+    get_data_collector
 )
 
 
