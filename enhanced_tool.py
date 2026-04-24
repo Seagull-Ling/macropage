@@ -10,12 +10,13 @@ import re
 
 class KeyPrefixManager:
     _instance = None
+    _patched = False
     
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._prefix_stack = []
-            cls._instance._original_st = None
+            cls._instance._original_functions = {}
         return cls._instance
     
     def push_prefix(self, prefix):
@@ -36,10 +37,77 @@ class KeyPrefixManager:
         if prefix and key:
             return f"{prefix}_{key}"
         return key
+    
+    def _create_wrapped_function(self, original_func, func_name):
+        @wraps(original_func)
+        def wrapper(*args, **kwargs):
+            prefix = self.get_current_prefix()
+            if prefix:
+                if 'key' in kwargs and kwargs['key'] is not None:
+                    kwargs['key'] = self.apply_prefix_to_key(kwargs['key'])
+            return original_func(*args, **kwargs)
+        return wrapper
+    
+    def patch_streamlit(self):
+        if self._patched:
+            return
+        
+        widget_functions = [
+            'selectbox', 'multiselect', 'select_slider', 'slider',
+            'checkbox', 'radio', 'text_input', 'number_input',
+            'date_input', 'time_input', 'toggle', 'button',
+            'download_button', 'file_uploader', 'color_picker',
+            'text_area', 'camera_input', 'audio_input',
+        ]
+        
+        for func_name in widget_functions:
+            if hasattr(st, func_name):
+                original_func = getattr(st, func_name)
+                self._original_functions[func_name] = original_func
+                wrapped_func = self._create_wrapped_function(original_func, func_name)
+                setattr(st, func_name, wrapped_func)
+        
+        self._patched = True
+    
+    def unpatch_streamlit(self):
+        if not self._patched:
+            return
+        
+        for func_name, original_func in self._original_functions.items():
+            if hasattr(st, func_name):
+                setattr(st, func_name, original_func)
+        
+        self._original_functions = {}
+        self._patched = False
 
 
 def get_key_prefix_manager():
     return KeyPrefixManager()
+
+
+class KeyPrefixContext:
+    def __init__(self, prefix):
+        self.prefix = prefix
+        self.manager = get_key_prefix_manager()
+    
+    def __enter__(self):
+        self.manager.patch_streamlit()
+        self.manager.push_prefix(self.prefix)
+        return self
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.manager.pop_prefix()
+        return False
+
+
+def with_key_prefix(prefix):
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            with KeyPrefixContext(prefix):
+                return func(*args, **kwargs)
+        return wrapper
+    return decorator
 
 
 class FavoritesManager:

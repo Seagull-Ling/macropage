@@ -12,7 +12,8 @@ from enhanced_tool import (
     get_export_manager, 
     reset_export_manager,
     render_export_buttons,
-    get_data_collector
+    get_data_collector,
+    KeyPrefixContext
 )
 
 
@@ -1798,78 +1799,58 @@ if __name__ == "__main__":
     
     st.sidebar.markdown("### 🔄 对比视图管理")
     
-    if 'comparison_views' not in st.session_state:
-        st.session_state.comparison_views = {}
-    if 'active_view_index' not in st.session_state:
-        st.session_state.active_view_index = {}
+    if 'comparison_enabled' not in st.session_state:
+        st.session_state.comparison_enabled = {}
     
     if final_selections:
         for selection in final_selections:
-            if selection not in st.session_state.comparison_views:
-                st.session_state.comparison_views[selection] = {
-                    'count': 1,
-                    'views': ['主要视图']
-                }
-            if selection not in st.session_state.active_view_index:
-                st.session_state.active_view_index[selection] = 0
+            if selection not in st.session_state.comparison_enabled:
+                st.session_state.comparison_enabled[selection] = False
         
         for selection in final_selections:
-            view_info = st.session_state.comparison_views.get(selection, {'count': 1, 'views': ['主要视图']})
-            active_idx = st.session_state.active_view_index.get(selection, 0)
+            is_comparison = st.session_state.comparison_enabled.get(selection, False)
             
             st.markdown(f"# 📊 {selection}")
             
-            col_info, col_add, col_remove = st.columns([3, 1, 1])
+            col_info, col_toggle = st.columns([4, 1])
             with col_info:
-                if view_info['count'] > 1:
-                    st.info(f"💡 当前共有 {view_info['count']} 个视图，可切换查看不同时间范围的对比")
+                if is_comparison:
+                    st.info("💡 对比模式已开启：两个视图并排显示，可独立选择不同时间范围进行对比")
                 else:
-                    st.info("💡 点击下方按钮可添加对比视图，用于不同时间范围的对比分析")
+                    st.info("💡 点击右侧按钮可开启对比模式，将在原图右侧添加一个独立的对比视图")
             
-            with col_add:
-                if st.button(f"➕ 添加对比", key=f"add_compare_{selection}", use_container_width=True):
-                    view_info['count'] += 1
-                    view_info['views'].append(f"对比视图 {view_info['count']}")
-                    st.session_state.comparison_views[selection] = view_info
+            with col_toggle:
+                btn_label = "🔄 关闭对比" if is_comparison else "🔄 开启对比"
+                btn_type = "primary" if is_comparison else "secondary"
+                if st.button(btn_label, key=f"toggle_compare_{selection}", use_container_width=True, type=btn_type):
+                    st.session_state.comparison_enabled[selection] = not is_comparison
                     st.rerun()
             
-            with col_remove:
-                if view_info['count'] > 1 and st.button(f"➖ 删除对比", key=f"remove_compare_{selection}", use_container_width=True):
-                    if view_info['views']:
-                        removed_view = view_info['views'].pop()
-                        view_info['count'] = len(view_info['views'])
-                        st.session_state.comparison_views[selection] = view_info
-                        if active_idx >= view_info['count']:
-                            st.session_state.active_view_index[selection] = view_info['count'] - 1
-                        st.rerun()
-            
-            if view_info['count'] > 1:
-                st.markdown("**切换视图查看对比：**")
-                cols = st.columns(view_info['count'])
-                for idx, (col, view_name) in enumerate(zip(cols, view_info['views'])):
-                    with col:
-                        btn_type = "primary" if idx == active_idx else "secondary"
-                        if st.button(view_name, key=f"view_{selection}_{idx}", use_container_width=True, type=btn_type):
-                            st.session_state.active_view_index[selection] = idx
-                            st.rerun()
-                
-                current_view_name = view_info['views'][active_idx]
-                st.markdown(f"**当前视图：{current_view_name}**")
-                if active_idx > 0:
-                    st.markdown(f"<div style='background-color: #f0f2f6; padding: 10px; border-radius: 5px; margin-bottom: 15px;'>💡 提示：这是对比视图，你可以选择与主要视图不同的时间范围进行对比分析</div>", unsafe_allow_html=True)
-                st.markdown("---")
-            else:
-                st.markdown("---")
+            st.markdown("---")
             
             if 'current_dashboard' not in st.session_state or st.session_state.current_dashboard != selection:
                 st.session_state.current_dashboard = selection
                 reset_export_manager()
             
             export_manager = get_export_manager()
-            export_manager.add_filter_condition(f"当前看板 - {selection}", f"{view_info['count']} 个视图")
-            export_manager.add_filter_condition(f"{selection} - 当前视图", view_info['views'][active_idx])
+            export_manager.add_filter_condition(f"当前看板 - {selection}", "对比模式: " + ("开启" if is_comparison else "关闭"))
             
-            render_dashboard(selection)
+            if is_comparison:
+                col_main, col_compare = st.columns(2)
+                
+                with col_main:
+                    st.markdown("## 📊 主要视图")
+                    st.markdown("---")
+                    render_dashboard(selection)
+                
+                with col_compare:
+                    st.markdown("## � 对比视图")
+                    st.markdown("---")
+                    st.info("💡 提示：此视图可独立选择与主要视图不同的时间范围进行对比分析")
+                    with KeyPrefixContext("compare_view"):
+                        render_dashboard(selection)
+            else:
+                render_dashboard(selection)
             
             if selection != final_selections[-1]:
                 st.markdown("---")
